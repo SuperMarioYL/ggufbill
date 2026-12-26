@@ -54,9 +54,10 @@ python3 examples/presentation_demo.py
 ## 用法
 
 ```bash
-./ggufbill emit internal/gguf/testdata/qwen3-27b-q4_k_m.gguf --context 4096 --kv f16 --operator demo-operator --non-interactive --output demo.ggufbill.json
-./ggufbill inspect demo.ggufbill.json        # 重验哈希并打印准确的 llama-server 命令
-./ggufbill audit *.ggufbill.json > 等保-部署审计.md   # 逐盒等保审计视图(markdown;另有 --format html)
+./ggufbill emit internal/gguf/testdata/qwen3-27b-q4_k_m.gguf --context 4096 --kv f16 --operator demo-operator --non-interactive
+# 默认在模型旁写出 internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json
+./ggufbill inspect internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json        # 校验清单并重验同目录模型的哈希，打印准确的 llama-server 命令
+./ggufbill audit internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json > 等保-部署审计.md   # 逐盒等保审计视图(markdown;另有 --format html)
 ./ggufbill version
 ```
 

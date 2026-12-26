@@ -54,9 +54,10 @@ The script uses the repository’s 318-byte metadata-only GGUF, emits a temporar
 ## Usage
 
 ```bash
-./ggufbill emit internal/gguf/testdata/qwen3-27b-q4_k_m.gguf --context 4096 --kv f16 --operator demo-operator --non-interactive --output demo.ggufbill.json
-./ggufbill inspect demo.ggufbill.json        # re-verify sha256 + print the exact llama-server command
-./ggufbill audit *.ggufbill.json > audit-report.md   # per-box 等保 audit view (markdown; --format html also available)
+./ggufbill emit internal/gguf/testdata/qwen3-27b-q4_k_m.gguf --context 4096 --kv f16 --operator demo-operator --non-interactive
+# writes internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json next to the model by default
+./ggufbill inspect internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json        # validate sidecar, re-verify the neighboring model's sha256 + print the exact llama-server command
+./ggufbill audit internal/gguf/testdata/qwen3-27b-q4_k_m.ggufbill.json > audit-report.md   # per-box 等保 audit view (markdown; --format html also available)
 ./ggufbill version
 ```
 
