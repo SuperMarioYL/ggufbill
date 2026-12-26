@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -189,7 +190,18 @@ func runEmit(args []string) error {
 			return fmt.Errorf("emit: stat %s: %w", outPath, err)
 		}
 	}
-	if err := os.WriteFile(outPath, data, 0o644); err != nil {
+	// Stage the write through a temp file in the destination directory so a
+	// failed write never truncates an existing sidecar or leaves a partial file.
+	// The non-force path places it with an exclusive hard link, so the refusal
+	// cannot race with a file created after the stat check above.
+	err = writeFileAtomic(outPath, !force, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("emit: refusing to overwrite %s (existing manifest; pass --force)", outPath)
+		}
 		return fmt.Errorf("emit: write %s: %w", outPath, err)
 	}
 
@@ -198,6 +210,53 @@ func runEmit(args []string) error {
 	fmt.Fprintf(os.Stderr, "  params  %.1fB  sha256 %s…\n", m.Model.ParamsB, shortSHA(m.Model.SHA256))
 	fmt.Fprintf(os.Stderr, "  runtime llama.cpp %s  ctx %d  kv %s  ngl %d\n",
 		m.Runtime.EngineBuild, m.Runtime.ContextLength, m.Runtime.KVCacheDType, m.Runtime.GPULayers)
+	return nil
+}
+
+// writeFileAtomic writes a manifest through a temporary file in outPath's
+// directory: the temp file is filled, synced and closed, then placed at outPath
+// atomically so a partial write leaves the destination untouched and no temp
+// file behind. With exclusive=true it refuses to replace an existing path
+// (os.Link fails when the destination exists); with exclusive=false os.Rename
+// replaces it.
+func writeFileAtomic(outPath string, exclusive bool, fill func(io.Writer) error) error {
+	tmp, err := os.CreateTemp(filepath.Dir(outPath), ".ggufbill-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	discard := func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		discard()
+		return err
+	}
+	if err := fill(tmp); err != nil {
+		discard()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		discard()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if exclusive {
+		if err := os.Link(tmpName, outPath); err != nil {
+			os.Remove(tmpName)
+			return err
+		}
+		os.Remove(tmpName)
+		return nil
+	}
+	if err := os.Rename(tmpName, outPath); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
 	return nil
 }
 
@@ -238,14 +297,6 @@ func defaultOperator() string {
 }
 
 // --- interactive helpers -----------------------------------------------------
-
-func isStdinTTY() bool {
-	fi, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
-}
 
 // prompter asks the operator for missing fields. It wraps ONE buffered reader
 // so consecutive questions consume a pasted multi-line answer in order instead

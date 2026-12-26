@@ -8,6 +8,38 @@ this release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Fixed
+
+- The GGUF `general.file_type` fallback now uses llama.cpp's canonical
+  `llama_ftype` enum order, so modern quantizations are labeled truthfully
+  (24 `IQ1_S`, 25 `IQ4_NL`, 30 `IQ4_XS`, 31 `IQ1_M`, 32 `BF16`, 37 `TQ2_0`,
+  …). The old shifted table mapped values 22–37 to the wrong names and invented
+  `IQ8_XXN`. An explicit `general.quantization_name` still wins, and an
+  unlabeled file still reads `unknown`.
+- `emit` without `--gpu` now writes `hardware.target_gpus: []` instead of JSON
+  `null`, keeping the manifest valid against `schemas/manifest.v0.1.json`.
+- `emit` writes the sidecar through a temporary file in the destination
+  directory and places it atomically — rename with `--force`, an exclusive hard
+  link without it — so a failed write cannot truncate a hand-edited sidecar or
+  leave invalid JSON behind.
+- `emit` detects an actual terminal for stdin instead of any character device,
+  so `emit … </dev/null` is non-interactive and fails with `--context is
+  required` rather than writing default values.
+- `inspect` requires the model entry next to the sidecar to be a regular file:
+  symlinks, directories, devices and FIFOs are rejected instead of being
+  followed or streamed.
+- The synthesized `llama-server` command POSIX single-quotes the model path
+  whenever it contains characters outside a conservative safe set, so filenames
+  with `(`, `;`, `$`, `$(…)`, quotes or spaces cannot break or inject into the
+  printed command.
+- `manifest.Parse` enforces the reflected schema — required fields must be
+  present and unknown properties are rejected — and `Validate` requires
+  `runtime.engine_build`, `runtime.kv_cache_dtype` and `audit.emitted_by`.
+  `llamacpp.Synthesize` rejects an empty `kv_cache_dtype` instead of assuming
+  f16.
+
 ## [0.4.0] - 2026-11-22
 
 ### Added
@@ -111,7 +143,8 @@ this release.
 - Manifest JSON Schema `schemas/manifest.v0.1.json` and the
   `examples/Qwen3-27B-Q4_K_M.ggufbill.json` example manifest.
 
-[Unreleased]: https://github.com/SuperMarioYL/ggufbill/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/ggufbill/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/SuperMarioYL/ggufbill/releases/tag/v0.5.0
 [0.4.0]: https://github.com/SuperMarioYL/ggufbill/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/ggufbill/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/ggufbill/releases/tag/v0.2.0

@@ -121,12 +121,15 @@ func TestValidateRejectsIncomplete(t *testing.T) {
 // change exactly one field and observe the failure.
 func validTestManifest() *Manifest {
 	return &Manifest{
+		SchemaRef:       SchemaURL,
 		ManifestVersion: Version,
-		Model: Model{Name: "Qwen3-27B", Arch: "qwen2", Quant: "Q4_K_M",
+		Model: Model{Name: "Qwen3-27B", Arch: "qwen2", Quant: "Q4_K_M", ParamsB: 27,
 			File:   "qwen3-27b-q4_k_m.gguf",
 			SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-		Runtime: Runtime{Engine: "llama.cpp", ContextLength: 4096},
-		Audit:   Audit{Operator: "ops", EmittedAt: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)},
+		Runtime:  Runtime{Engine: "llama.cpp", EngineBuild: "b10181", ContextLength: 4096, KVCacheDType: "f16", GPULayers: -1},
+		Hardware: Hardware{TargetGPUs: []string{}},
+		Audit: Audit{Operator: "ops", EmittedBy: "ggufbill test",
+			EmittedAt: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)},
 	}
 }
 
@@ -170,5 +173,83 @@ func TestValidateRejectsMalformedSHA256(t *testing.T) {
 	m := validTestManifest()
 	if err := m.Validate(); err != nil {
 		t.Errorf("valid digest rejected: %v", err)
+	}
+}
+
+// TestJSONNormalizesTargetGPUs guards the v0.5.0 fix: a nil target_gpus slice
+// marshaled as JSON null, which the committed schema rejects.
+func TestJSONNormalizesTargetGPUs(t *testing.T) {
+	m := validTestManifest()
+	m.Hardware.TargetGPUs = nil
+	data, err := m.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"target_gpus": []`) {
+		t.Errorf("JSON = \n%s\nwant target_gpus as an empty array", data)
+	}
+	if _, err := Parse(data); err != nil {
+		t.Errorf("normalized manifest fails schema validation: %v", err)
+	}
+}
+
+// TestParseEnforcesSchema guards the v0.5.0 fix: Parse used json.Unmarshal and
+// ignored unknown properties, and Validate never checked runtime.kv_cache_dtype,
+// so a sidecar missing the dtype or carrying a mistyped audit key passed and
+// rendered with stripped settings / blank audit cells.
+func TestParseEnforcesSchema(t *testing.T) {
+	base := validTestManifest()
+
+	// A missing runtime.kv_cache_dtype is rejected by both Parse and Validate.
+	data, err := base.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	runtime := doc["runtime"].(map[string]any)
+	delete(runtime, "kv_cache_dtype")
+	stripped, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(stripped); err == nil || !strings.Contains(err.Error(), "kv_cache_dtype") {
+		t.Errorf("Parse missing kv_cache_dtype: err = %v, want a kv_cache_dtype error", err)
+	}
+	missing := validTestManifest()
+	missing.Runtime.KVCacheDType = ""
+	if err := missing.Validate(); err == nil || !strings.Contains(err.Error(), "kv_cache_dtype") {
+		t.Errorf("Validate missing kv_cache_dtype: err = %v, want a kv_cache_dtype error", err)
+	}
+
+	// An unknown audit key is rejected instead of being silently dropped.
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["audit"].(map[string]any)["dengbao_level"] = "三级"
+	unknown, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(unknown); err == nil || !strings.Contains(err.Error(), "dengbao_level") {
+		t.Errorf("Parse unknown audit key: err = %v, want an unknown-field error", err)
+	}
+}
+
+// TestCommittedExampleValidates keeps the shipped example manifest in the
+// schema contract exercised by inspect and audit.
+func TestCommittedExampleValidates(t *testing.T) {
+	data, err := os.ReadFile("../../examples/Qwen3-27B-Q4_K_M.ggufbill.json")
+	if err != nil {
+		t.Fatalf("read example: %v", err)
+	}
+	m, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse example: %v", err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("Validate example: %v", err)
 	}
 }

@@ -11,8 +11,11 @@
 package manifest
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,6 +108,14 @@ func (m *Manifest) JSON() ([]byte, error) {
 	if m.ManifestVersion == "" {
 		m.ManifestVersion = Version
 	}
+	if m.Hardware.TargetGPUs == nil {
+		// The schema requires target_gpus to be an array; a nil slice would
+		// marshal as JSON null. Normalize a copy so every emitted manifest is
+		// schema-valid without mutating the caller's struct.
+		cp := *m
+		cp.Hardware.TargetGPUs = []string{}
+		m = &cp
+	}
 	out, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return nil, err
@@ -112,8 +123,22 @@ func (m *Manifest) JSON() ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-// Parse decodes manifest JSON. It is the inverse of JSON.
+// Parse decodes manifest JSON and enforces the manifest schema generated from
+// the Go structs (Schema()): required fields must be present and unknown
+// properties are rejected, rather than silently stripped by encoding/json.
 func Parse(data []byte) (*Manifest, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var raw any
+	if err := dec.Decode(&raw); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, errors.New("manifest: unexpected trailing JSON data")
+	}
+	if err := validateSchemaValue(Schema(), raw, ""); err != nil {
+		return nil, err
+	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
@@ -121,13 +146,100 @@ func Parse(data []byte) (*Manifest, error) {
 	return &m, nil
 }
 
+// validateSchemaValue checks a decoded JSON value against the subset of JSON
+// Schema that manifest.Schema() reflects: object properties, required keys,
+// additionalProperties: false, arrays, and scalar types.
+func validateSchemaValue(s *jsonschema.Schema, v any, path string) error {
+	where := path
+	if where == "" {
+		where = "manifest"
+	}
+	if v == nil {
+		return fmt.Errorf("manifest: %s must not be null", where)
+	}
+	switch s.Type {
+	case "object":
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return fmt.Errorf("manifest: %s must be an object", where)
+		}
+		for _, req := range s.Required {
+			if _, ok := obj[req]; !ok {
+				return fmt.Errorf("manifest: %s is required", joinPath(path, req))
+			}
+		}
+		for key := range obj {
+			prop, ok := propertySchema(s, key)
+			if !ok {
+				if s.AdditionalProperties == jsonschema.FalseSchema {
+					return fmt.Errorf("manifest: unknown field %s", joinPath(path, key))
+				}
+				continue
+			}
+			if err := validateSchemaValue(prop, obj[key], joinPath(path, key)); err != nil {
+				return err
+			}
+		}
+	case "array":
+		arr, ok := v.([]any)
+		if !ok {
+			return fmt.Errorf("manifest: %s must be an array", where)
+		}
+		if s.Items != nil {
+			for i, item := range arr {
+				if err := validateSchemaValue(s.Items, item, fmt.Sprintf("%s[%d]", where, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case "string":
+		if _, ok := v.(string); !ok {
+			return fmt.Errorf("manifest: %s must be a string", where)
+		}
+	case "number":
+		if _, ok := v.(json.Number); !ok {
+			return fmt.Errorf("manifest: %s must be a number", where)
+		}
+	case "integer":
+		n, ok := v.(json.Number)
+		if !ok {
+			return fmt.Errorf("manifest: %s must be an integer", where)
+		}
+		if _, err := strconv.ParseInt(n.String(), 10, 64); err != nil {
+			return fmt.Errorf("manifest: %s must be an integer", where)
+		}
+	case "boolean":
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("manifest: %s must be a boolean", where)
+		}
+	}
+	return nil
+}
+
+func propertySchema(s *jsonschema.Schema, key string) (*jsonschema.Schema, bool) {
+	if s.Properties == nil {
+		return nil, false
+	}
+	return s.Properties.Get(key)
+}
+
+func joinPath(path, field string) string {
+	if path == "" {
+		return field
+	}
+	return path + "." + field
+}
+
 // Validate performs a structural check that the manifest carries the fields a
-// reader or auditor depends on. Full JSON-Schema validation against Schema()
-// and GGUF sha256 re-verification land in m2 (inspect); for m1 this guards
-// emit against writing an obviously broken sidecar.
+// reader or auditor depends on. Parse enforces key presence and rejects unknown
+// properties against Schema(); Validate covers the required values and their
+// semantics (non-empty strings, digest shape, bare model filename, timestamps).
 func (m *Manifest) Validate() error {
 	if m == nil {
 		return errors.New("manifest: nil")
+	}
+	if m.SchemaRef == "" {
+		return errors.New("manifest: $schema is required")
 	}
 	if m.ManifestVersion == "" {
 		return errors.New("manifest: manifest_version is required")
@@ -151,11 +263,22 @@ func (m *Manifest) Validate() error {
 	if m.Runtime.Engine == "" {
 		return errors.New("manifest: runtime.engine is required")
 	}
+	if m.Runtime.EngineBuild == "" {
+		return errors.New("manifest: runtime.engine_build is required")
+	}
 	if m.Runtime.ContextLength <= 0 {
 		return errors.New("manifest: runtime.context_length must be positive")
 	}
+	// Without an explicit KV cache dtype the synthesizer cannot tell f16 from
+	// an undeclared value, so the required field must be present.
+	if m.Runtime.KVCacheDType == "" {
+		return errors.New("manifest: runtime.kv_cache_dtype is required")
+	}
 	if m.Audit.Operator == "" {
 		return errors.New("manifest: audit.operator is required")
+	}
+	if m.Audit.EmittedBy == "" {
+		return errors.New("manifest: audit.emitted_by is required")
 	}
 	if m.Audit.EmittedAt.IsZero() {
 		return errors.New("manifest: audit.emitted_at is required")

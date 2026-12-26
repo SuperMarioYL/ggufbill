@@ -59,10 +59,20 @@ func runInspect(args []string) error {
 	}
 
 	// The sidecar records only the model basename; the verified file lives
-	// next to the manifest.
+	// next to the manifest. Lstat keeps the entry itself in the sidecar
+	// directory: a symlink or special file (device, FIFO) is rejected rather
+	// than followed out of containment or streamed forever (e.g. /dev/zero).
 	modelPath := filepath.Join(filepath.Dir(path), m.Model.File)
 	verified := false
-	if st, err := os.Stat(modelPath); err == nil && !st.IsDir() {
+	st, err := os.Lstat(modelPath)
+	switch {
+	case os.IsNotExist(err):
+		fmt.Fprintf(os.Stderr, "inspect: warning: %s not found — sha256 unverified\n", modelPath)
+	case err != nil:
+		return fmt.Errorf("inspect: stat %s: %w", modelPath, err)
+	case !st.Mode().IsRegular():
+		return fmt.Errorf("inspect: model file %s is not a regular file", modelPath)
+	default:
 		sum, err := fileSHA256(modelPath)
 		if err != nil {
 			return fmt.Errorf("inspect: hash %s: %w", modelPath, err)
@@ -72,8 +82,6 @@ func runInspect(args []string) error {
 				modelPath, m.Model.SHA256, sum)
 		}
 		verified = true
-	} else {
-		fmt.Fprintf(os.Stderr, "inspect: warning: %s not found — sha256 unverified\n", modelPath)
 	}
 
 	cmd, err := llamacpp.Synthesize(m, modelPath)

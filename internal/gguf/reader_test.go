@@ -43,12 +43,27 @@ func TestFtypeName(t *testing.T) {
 		7:   "Q8_0",
 		15:  "Q4_K_M",
 		18:  "Q6_K",
-		31:  "BF16",
+		22:  "IQ3_XS",
+		23:  "IQ3_XXS",
+		24:  "IQ1_S",
+		25:  "IQ4_NL",
+		28:  "IQ2_S",
+		30:  "IQ4_XS",
+		31:  "IQ1_M",
+		32:  "BF16",
+		34:  "Q4_0_4_8",
+		37:  "TQ2_0",
+		38:  "MXFP4_MOE",
 		999: "FTYPE_999",
 	}
 	for ft, want := range cases {
 		if got := ftypeName(ft); got != want {
 			t.Errorf("ftypeName(%d) = %q, want %q", ft, got, want)
+		}
+	}
+	for _, name := range ftypeNames {
+		if name == "IQ8_XXN" {
+			t.Error("ftypeNames must not contain the non-existent IQ8_XXN entry")
 		}
 	}
 }
@@ -173,5 +188,73 @@ func TestReadV1Rejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unsupported GGUF version") {
 		t.Errorf("err = %v, want a clean unsupported-version rejection", err)
+	}
+}
+
+// writeQuantFixture writes a GGUF v3 with a general.file_type and optional
+// general.quantization_name so tests can exercise quant resolution.
+func writeQuantFixture(t *testing.T, fileName string, fileType uint32, quantName string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := fixtureWriter{w: &buf}
+	w.bytes("GGUF")
+	w.u32(3)
+	w.u64(0) // tensor_count
+	kvCount := uint64(1)
+	if quantName != "" {
+		kvCount = 2
+	}
+	w.u64(kvCount)
+	w.str("general.file_type")
+	w.u32(typUint32)
+	w.u32(fileType)
+	if quantName != "" {
+		w.str("general.quantization_name")
+		w.u32(typString)
+		w.str(quantName)
+	}
+	if w.err != nil {
+		t.Fatalf("build fixture: %v", w.err)
+	}
+	path := filepath.Join(t.TempDir(), fileName)
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestReadQuantFromFileType guards the v0.5.0 enum-table correction: file_type
+// 30 is IQ4_XS in llama.cpp's llama_ftype enum, but the old shifted table
+// resolved it to IQ2_M.
+func TestReadQuantFromFileType(t *testing.T) {
+	path := writeQuantFixture(t, "iq4xs.gguf", 30, "")
+	h, err := Read(path)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if h.Quant != "IQ4_XS" {
+		t.Errorf("Quant = %q, want IQ4_XS (file_type 30)", h.Quant)
+	}
+}
+
+// TestReadQuantNameTakesPrecedence keeps the explicit general.quantization_name
+// ahead of the file_type fallback.
+func TestReadQuantNameTakesPrecedence(t *testing.T) {
+	path := writeQuantFixture(t, "iq4xs.gguf", 30, "IQ4_XS")
+	h, err := Read(path)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if h.Quant != "IQ4_XS" {
+		t.Errorf("Quant = %q, want IQ4_XS", h.Quant)
+	}
+
+	path = writeQuantFixture(t, "custom.gguf", 15, "MY_CUSTOM_QUANT")
+	h, err = Read(path)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if h.Quant != "MY_CUSTOM_QUANT" {
+		t.Errorf("Quant = %q, want MY_CUSTOM_QUANT (explicit name wins)", h.Quant)
 	}
 }

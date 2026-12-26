@@ -448,6 +448,7 @@ func ftypeName(ft uint32) string {
 	return "FTYPE_" + strconv.FormatUint(uint64(ft), 10)
 }
 
+// ftypeNames follows llama.cpp's llama_ftype / LlamaFileType enum order.
 var ftypeNames = map[uint32]string{
 	0:  "F32",
 	1:  "F16",
@@ -469,20 +470,23 @@ var ftypeNames = map[uint32]string{
 	19: "IQ2_XXS",
 	20: "IQ2_XS",
 	21: "Q2_K_S",
-	22: "IQ3_XXS",
-	23: "IQ3_XS",
-	24: "IQ3_S",
-	25: "IQ3_M",
-	26: "IQ4_XS",
-	27: "IQ4_NL",
-	28: "IQ8_XXN",
-	29: "IQ2_S",
-	30: "IQ2_M",
-	31: "BF16",
-	32: "Q4_0_4_4",
-	33: "Q4_0_4_8",
-	35: "TQ1_0",
-	36: "TQ2_0",
+	22: "IQ3_XS",
+	23: "IQ3_XXS",
+	24: "IQ1_S",
+	25: "IQ4_NL",
+	26: "IQ3_S",
+	27: "IQ3_M",
+	28: "IQ2_S",
+	29: "IQ2_M",
+	30: "IQ4_XS",
+	31: "IQ1_M",
+	32: "BF16",
+	33: "Q4_0_4_4",
+	34: "Q4_0_4_8",
+	35: "Q4_0_8_8",
+	36: "TQ1_0",
+	37: "TQ2_0",
+	38: "MXFP4_MOE",
 }
 
 // BaseName returns the portable base name of a GGUF path (no directory),
